@@ -16,9 +16,10 @@ Shortcuts can bind a keyboard shortcut, but that's untested.
 
 ## Setup
 
-**1.** Clone anywhere, then print the line you'll paste into Shortcuts:
+**1.** Clone it anywhere, then print the line you'll paste into Shortcuts:
 
 ```
+git clone https://github.com/zigomir/scrolldir.git
 cd scrolldir && echo "$PWD/bin/scrolldir normal --notify"
 ```
 
@@ -121,3 +122,7 @@ zsh, not bash. macOS-only, no portability shims. No third-party dependencies.
 Prefer explicit `natural`/`normal` over `toggle` in anything automated — a blind
 toggle desyncs the moment the setting is changed by hand. The hotkeys are the
 exception: you see the result and can press again.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
