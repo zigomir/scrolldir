@@ -1,0 +1,112 @@
+#!/bin/zsh
+# scrolldir [natural|normal|toggle|status|doctor] [-v] [-n]  -- default: toggle
+# natural = trackpad mode, normal = mouse mode
+
+set -euo pipefail
+
+ACTIVATE=/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings
+KEY=com.apple.swipescrolldirection
+LOG=${SCROLLDIR_LOG:-$HOME/Library/Logs/scrolldir.log}
+ME=${0:t}
+# Resolve now: inside a function $0 is the function name, not the script.
+SELF=${0:A}
+
+verbose=0
+do_notify=0
+mode=""
+for arg in "$@"; do
+  case "$arg" in
+    -v|--verbose) verbose=1 ;;
+    -n|--notify)  do_notify=1 ;;
+    natural|normal|reverse|toggle|status|doctor) mode="$arg" ;;
+    *) print -u2 "usage: $ME [natural|normal|toggle|status|doctor] [-v] [-n]"; exit 1 ;;
+  esac
+done
+mode="${mode:-toggle}"
+
+# Shortcuts automations run with no visible output. Without a log there's no way
+# to tell a trigger that never fired from one that fired and failed.
+log() {
+  # ${ME} must be braced: "$ME[$$]" would parse as an array subscript.
+  print -r -- "$(date '+%Y-%m-%dT%H:%M:%S') ${ME}[$$] $*" >>"$LOG" 2>/dev/null || true
+  (( verbose )) && print -u2 -- "$ME: $*"
+  return 0
+}
+
+name() { [[ "$1" == "1" ]] && print natural || print normal }
+label() { [[ "$1" == "1" ]] && print "natural (trackpad)" || print "normal (mouse)" }
+
+# The setting has no visible effect until you actually scroll, and a shortcut
+# fired by a hotkey shows nothing at all -- this is the only feedback there is.
+# Text goes through argv, not string interpolation, so quoting can't break it.
+notify() {
+  (( do_notify )) || return 0
+  osascript -e 'on run {msg, ttl}' \
+            -e 'display notification msg with title ttl' \
+            -e 'end run' -- "$1" "$ME" >/dev/null 2>&1 || true
+  return 0
+}
+
+cur=$(defaults read -g "$KEY" 2>/dev/null || print 1)
+
+doctor() {
+  local rc=0 found target
+
+  printf '%-20s %s\n' "macOS:" "$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+  printf '%-20s %s (raw=%s)\n' "scroll direction:" "$(name "$cur")" "$cur"
+
+  if [[ -x "$ACTIVATE" ]]; then
+    printf '%-20s %s\n' "activateSettings:" "ok"
+  else
+    printf '%-20s %s\n' "activateSettings:" "MISSING -- see Known fragility in README"
+    rc=1
+  fi
+
+  target=$(command -v scrolldir 2>/dev/null || true)
+  if [[ -z "$target" ]]; then
+    printf '%-20s %s\n' "on PATH:" "no -- ln -sfn $SELF ~/.local/bin/scrolldir"
+  elif [[ "${target:A}" == "$SELF" ]]; then
+    printf '%-20s %s\n' "on PATH:" "$target"
+  else
+    printf '%-20s %s\n' "on PATH:" "$target -> ${target:A}, not this copy ($SELF)"
+    rc=1
+  fi
+
+  found=$(shortcuts list 2>/dev/null | grep -ic scrolldir || true)
+  if [[ "$found" == 0 ]]; then
+    printf '%-20s %s\n' "shortcuts:" "none named *scrolldir* -- see Setup in README"
+  else
+    printf '%-20s %s\n' "shortcuts:" "$found named *scrolldir*"
+  fi
+
+  printf '%-20s %s\n' "log:" "$LOG"
+  return $rc
+}
+
+case "$mode" in
+  status) name "$cur"; exit 0 ;;
+  doctor) doctor; exit $? ;;
+  natural)        want=1 ;;
+  normal|reverse) want=0 ;;
+  toggle)         [[ "$cur" == "1" ]] && want=0 || want=1 ;;
+esac
+
+# no-op if already in the requested state
+if [[ "$cur" == "$want" ]]; then
+  log "$mode: already $(name "$want"), no change"
+  notify "already $(label "$want")"
+  exit 0
+fi
+
+[[ "$want" == "1" ]] && bool=true || bool=false
+defaults write -g "$KEY" -bool "$bool"
+
+# apply live, no logout required
+if [[ ! -x "$ACTIVATE" ]]; then
+  log "ERROR: activateSettings missing, change written but won't apply until logout"
+  notify "FAILED: activateSettings missing, log out to apply"
+  exit 2
+fi
+"$ACTIVATE" -u
+log "$mode: $(name "$cur") -> $(name "$want")"
+notify "now $(label "$want")"
