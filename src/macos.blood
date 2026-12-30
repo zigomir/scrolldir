@@ -1,0 +1,236 @@
+namespace scrolldir
+
+@repr(transparent) @derive(Copy)
+struct CFString { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct CFValue { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct CFDictionary { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct NotificationPort { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct RunLoop { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct RunLoopSource { priv raw: u64 }
+
+extern service Mac {
+    @c_symbol("sd_changed") fn callback() -> std.ffi.CFn<fn(u64, u32) -> ()>
+    @c_symbol("kCFBooleanTrue") fn boolean_true() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFBooleanFalse") fn boolean_false() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFPreferencesAnyApplication") fn preferences_any_application() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFPreferencesCurrentUser") fn preferences_current_user() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFPreferencesAnyHost") fn preferences_any_host() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFTypeDictionaryKeyCallBacks") fn key_callbacks() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFTypeDictionaryValueCallBacks") fn value_callbacks() -> std.ffi.Ptr<u64>
+    @c_symbol("kCFRunLoopDefaultMode") fn run_loop_default_mode() -> std.ffi.Ptr<u64>
+    fn string(alloc: u64, text: std.ffi.CStr, encoding: u32) -> CFString = "CFStringCreateWithCString"
+    fn drop_ref(obj: u64) = "CFRelease"
+    fn type_id(obj: CFValue) -> u64 = "CFGetTypeID"
+    fn number_id() -> u64 = "CFNumberGetTypeID"
+    fn number(alloc: u64, kind: i64, mut n: i32) -> CFValue = "CFNumberCreate"
+    fn get_number(obj: CFValue, kind: i64, mut n: i32) -> u8 = "CFNumberGetValue"
+    fn refresh(app: CFString, user: CFString, host: CFString) -> u8 = "CFPreferencesSynchronize"
+    fn read_pref(key: CFString, app: CFString, user: CFString, host: CFString) -> Option<CFValue> = "CFPreferencesCopyValue"
+    fn write_pref(key: CFString, value: CFValue, app: CFString, user: CFString, host: CFString) = "CFPreferencesSetValue"
+    fn dict(alloc: u64, count: i64, keys: u64, values: u64) -> CFDictionary = "CFDictionaryCreateMutable"
+    fn set(dict: CFDictionary, key: CFString, value: u64) = "CFDictionarySetValue"
+    fn matching(class_name: std.ffi.CStr) -> CFDictionary = "IOServiceMatching"
+    fn mice(port: u32, query: CFDictionary, mut iterator: u32) -> i32 = "IOServiceGetMatchingServices"
+    fn property(device: u32, key: CFString, alloc: u64, flags: u32) -> Option<CFValue> = "IORegistryEntryCreateCFProperty"
+    fn next_mouse(iterator: u32) -> u32 = "IOIteratorNext"
+    fn release(device: u32) -> i32 = "IOObjectRelease"
+    fn port(main_port: u32) -> Option<NotificationPort> = "IONotificationPortCreate"
+    fn destroy(port: NotificationPort) = "IONotificationPortDestroy"
+    fn source(port: NotificationPort) -> Option<RunLoopSource> = "IONotificationPortGetRunLoopSource"
+    fn listen(port: NotificationPort, event: std.ffi.CStr, query: CFDictionary, callback: std.ffi.CFn<fn(u64, u32) -> ()>, ctx: u64, mut iterator: u32) -> i32 = "IOServiceAddMatchingNotification"
+    fn run_loop() -> RunLoop = "CFRunLoopGetCurrent"
+    fn add_source(run_loop: RunLoop, source: RunLoopSource, mode: CFString) = "CFRunLoopAddSource"
+    fn stop(run_loop: RunLoop) = "CFRunLoopStop"
+    fn wait_event() = "CFRunLoopRun"
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+    fn quit(code: i32) = "exit"
+}
+
+// Create/Copy results own one reference. Constants and Get results are borrowed.
+// The typed handles above are ABI values. Only the linear tokens own cleanup.
+linear struct CFRef { priv raw: u64 }
+linear struct IORef { priv id: u32 }
+
+priv fn release_cf(move ref: CFRef) needs { Mac } {
+    let CFRef { raw } = move ref
+    Mac.drop_ref(raw)
+}
+
+priv fn release_io(move ref: IORef) needs { Mac } {
+    let IORef { id } = move ref
+    let _ = Mac.release(id)
+}
+
+priv fn with_key<R>(text: std.ffi.CStr, use_key: CFString -> R) -> R needs { Mac } {
+    let key = Mac.string(0, text, 0x08000100)
+    let owner = CFRef { raw: key.raw }
+    defer release_cf(move owner)
+    use_key(key)
+}
+
+priv fn integer(input: Option<CFValue>, fallback: i32) -> i32 needs { Mac, std.Unsafe } {
+    let value = match input { .None => return fallback, .Some(v) => v }
+    let owner = CFRef { raw: value.raw }
+    defer release_cf(move owner)
+    if value.raw == Mac.boolean_true().read() { return 1 }
+    if value.raw == Mac.boolean_false().read() { return 0 }
+    let n = fallback
+    if Mac.type_id(value) == Mac.number_id() {
+        Mac.get_number(value, 9, mut n) // kCFNumberIntType
+    }
+    n
+}
+
+priv fn preference(update: Option<bool>) -> i32 needs { Mac, std.Unsafe } {
+    let app = CFString { raw: Mac.preferences_any_application().read() }
+    let user = CFString { raw: Mac.preferences_current_user().read() }
+    let host = CFString { raw: Mac.preferences_any_host().read() }
+    with_key(c"com.apple.swipescrolldirection") { key =>
+        if update is .Some(natural) {
+            let value = if natural { Mac.boolean_true().read() } else { Mac.boolean_false().read() }
+            Mac.write_pref(key, CFValue { raw: value }, app, user, host)
+        }
+        if Mac.refresh(app, user, host) == 0 { return -1 }
+        if update is .Some(_) { return 0 }
+        integer(Mac.read_pref(key, app, user, host), 1)
+    }
+}
+
+priv fn property(device: u32, text: std.ffi.CStr) -> i32 needs { Mac, std.Unsafe } {
+    with_key(text) { key => integer(Mac.property(device, key, 0, 0), 0) }
+}
+
+priv fn set_number(dict: CFDictionary, text: std.ffi.CStr, id: i32) needs { Mac } {
+    with_key(text) { key =>
+        let n = id
+        let number = CFRef { raw: Mac.number(0, 9, mut n).raw }
+        defer release_cf(move number)
+        Mac.set(dict, key, number.raw)
+    }
+}
+
+// Both matching APIs consume the query even on failure. Transfer it exactly once.
+linear struct MouseQuery { priv dict: CFDictionary }
+
+priv fn mouse_match() -> MouseQuery needs { Mac } {
+    let props = Mac.dict(0, 0, Mac.key_callbacks().raw(), Mac.value_callbacks().raw())
+    let owner = CFRef { raw: props.raw }
+    defer release_cf(move owner)
+    set_number(props, c"PrimaryUsagePage", 1)
+    set_number(props, c"PrimaryUsage", 2)
+    let query = Mac.matching(c"IOHIDDevice")
+    with_key(c"IOPropertyMatch") { key => Mac.set(query, key, props.raw) }
+    MouseQuery { dict: query }
+}
+
+priv fn visit_devices(iterator: u32, visit: u32 -> bool) -> bool needs { Mac } {
+    while true {
+        let id = Mac.next_mouse(iterator)
+        if id == 0 { return false }
+        let device = IORef { id: id }
+        defer release_io(move device)
+        if visit(device.id) { return true }
+    }
+    false
+}
+
+priv fn drain(iterator: u32) needs { Mac } {
+    let _ = visit_devices(iterator) { _device => false }
+}
+
+@c_fn("sd_changed")
+pub fn changed(_ctx: u64, iterator: u32) {
+    provide { Mac } {
+        drain(iterator)
+        Mac.stop(Mac.run_loop())
+    }
+}
+
+priv fn arm(port: NotificationPort, event: std.ffi.CStr) -> Option<IORef> needs { Mac } {
+    let iterator: u32 = 0
+    let MouseQuery { dict } = mouse_match()
+    if Mac.listen(port, event, dict, Mac.callback(), 0, mut iterator) != 0 { return .None }
+    drain(iterator)
+    .Some(IORef { id: iterator })
+}
+
+// The run loop source is borrowed from the port. Destroying the port invalidates it.
+linear struct Subscription {
+    priv port: NotificationPort
+    priv arrivals: IORef
+    priv departures: IORef
+}
+
+priv fn unsubscribe(move subscription: Subscription) needs { Mac } {
+    let Subscription { port, arrivals, departures } = move subscription
+    release_io(move departures)
+    release_io(move arrivals)
+    Mac.destroy(port)
+}
+
+@derive(Copy) struct ObservationFailed {}
+
+priv fn observe_mice() -> Subscription needs { Mac, std.Unsafe } fails { ObservationFailed } {
+    let .Some(port) = Mac.port(0) else { fail ObservationFailed {} }
+    errdefer Mac.destroy(port)
+    let .Some(source) = Mac.source(port) else { fail ObservationFailed {} }
+    let mode = CFString { raw: Mac.run_loop_default_mode().read() }
+    Mac.add_source(Mac.run_loop(), source, mode)
+    let .Some(arrivals) = arm(port, c"IOServiceFirstMatch") else { fail ObservationFailed {} }
+    errdefer release_io(move arrivals)
+    let .Some(departures) = arm(port, c"IOServiceTerminate") else { fail ObservationFailed {} }
+    Subscription { port: port, arrivals: move arrivals, departures: move departures }
+}
+
+layer NativeObserver: Observer needs { Mac, std.Unsafe } {
+    fn start() -> Option<Subscription> {
+        try { .Some(observe_mice()?) } catch { ObservationFailed {} => .None }
+    }
+    fn stop(move subscription: Subscription) { unsubscribe(move subscription) }
+}
+
+priv fn mouse_present() -> Option<bool> needs { Mac, std.Unsafe } {
+    let iterator: u32 = 0
+    let MouseQuery { dict } = mouse_match()
+    if Mac.mice(0, dict, mut iterator) != 0 { return .None }
+    let mice = IORef { id: iterator }
+    defer release_io(move mice)
+    let found = visit_devices(mice.id) { mouse =>
+        external(property(mouse, c"Built-In"), property(mouse, c"VendorID"))
+    }
+    .Some(found)
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Unsafe, Mac, Darwin, Native, NativeObserver } {
+        Mac.quit(run()?)
+    }
+}
+
+layer Native: Platform needs { Mac, Darwin, std.Unsafe, std.sys.Env, std.sys.Stdio } {
+    fn read() -> Option<bool> {
+        let value = preference(.None)
+        if value < 0 { .None } else { .Some(value != 0) }
+    }
+    fn save(natural: bool) -> bool { preference(.Some(natural)) >= 0 }
+    fn available() -> bool { Mac.access(activation_tool(), 1) == 0 }
+    fn activate() -> bool { activate_settings() == 0 }
+    fn connected() -> Option<bool> { mouse_present() }
+    fn wait_event() { Mac.wait_event() }
+    fn report(message: str, verbose: bool, notify: bool) { emit_report(message, verbose, notify) }
+}
+
+test "native observation can be stopped and restarted without changing preferences" {
+    provide { Mac, std.Unsafe, NativeObserver } {
+        for _round in 0u32..3u32 {
+            let subscription = observe_mice()?
+            defer Observer.stop(move subscription)
+            assert mouse_present() is .Some(_)
+        }
+    }
+}

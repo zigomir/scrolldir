@@ -1,0 +1,95 @@
+namespace scrolldir
+
+@repr(transparent) @derive(Copy)
+struct LogFile { priv raw: u64 }
+@repr(transparent) @derive(Copy)
+struct LocalTime { priv raw: u64 }
+
+extern service Darwin {
+    fn env() -> std.ffi.Ptr<u64> = "_NSGetEnviron"
+    fn errno() -> std.ffi.Ptr<i32> = "__error"
+    fn perror(label: std.ffi.CStr) = "perror"
+    fn spawn(mut pid: i32, path: std.ffi.CStr, actions: u64, attrs: u64, @ptr args: [u64], env: u64) -> i32 = "posix_spawn"
+    fn wait(pid: i32, mut status: i32, flags: i32) -> i32 = "waitpid"
+    fn pid() -> i32 = "getpid"
+    fn now(out: u64) -> i64 = "time"
+    fn local(mut now: i64) -> Option<LocalTime> = "localtime"
+    fn format(@ptr mut buf: [u8], size: u64, pattern: std.ffi.CStr, tm: LocalTime) -> u64 = "strftime"
+    fn open(path: std.ffi.CStr, mode: std.ffi.CStr) -> Option<LogFile> = "fopen"
+    fn puts(@ptr bytes: [u8], file: LogFile) -> i32 = "fputs"
+    fn close(file: LogFile) -> i32 = "fclose"
+}
+
+priv fn launch(path: std.ffi.CStr, args: [u64]) -> i32 needs { Darwin, std.Unsafe, std.sys.Stdio } {
+    let pid: i32 = 0
+    let err = Darwin.spawn(mut pid, path, 0, 0, args, Darwin.env().read())
+    if err != 0 {
+        std.sys.Stdio.eprintln("scrolldir: posix_spawn failed ($err)")
+        return err
+    }
+    let status: i32 = 0
+    while Darwin.wait(pid, mut status, 0) < 0 {
+        if Darwin.errno().read() != 4 {
+            Darwin.perror(c"waitpid")
+            return 1
+        }
+    }
+    status
+}
+
+priv fn activation_tool() -> std.ffi.CStr {
+    c"/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+}
+
+priv fn activate_settings() -> i32 needs { Darwin, std.Unsafe, std.sys.Stdio } {
+    let tool = activation_tool()
+    launch(tool, [tool.as_ptr(), c"-u".as_ptr(), 0])
+}
+
+priv fn log_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("SCROLLDIR_LOG") is .Some(path) {
+        if path != "" { return path }
+    }
+    if std.sys.Env.var("HOME") is .Some(home) { return "$home/Library/Logs/scrolldir.log" }
+    ""
+}
+
+priv fn log_message(message: str) needs { Darwin, std.sys.Env, std.mem.Arena } fails { std.Malformed } {
+    let file = match Darwin.open(std.ffi.CStr.from_str(log_path())?, c"a") { .Some(f) => f, .None => return }
+    defer Darwin.close(file)
+    let now = Darwin.now(0)
+    let stamp = [0u8; 32]
+    let local = match Darwin.local(mut now) { .Some(t) => t, .None => return }
+    if Darwin.format(mut stamp, 32, c"%FT%T", local) > 0 {
+        Darwin.puts(stamp, file)
+        let _ = Darwin.puts(" scrolldir[${Darwin.pid()}] $message\n\0", file)
+    }
+}
+
+priv fn notify_user(message: str) needs { Darwin, std.Unsafe, std.sys.Stdio, std.mem.Arena } fails { std.Malformed } {
+    let tool = c"/usr/bin/osascript"
+    let flag = c"-e".as_ptr()
+    let msg = std.ffi.CStr.from_str(message)?
+    let _ = launch(tool, [tool.as_ptr(), flag, c"on run argv".as_ptr(), flag,
+        c"display notification (item 1 of argv) with title \"scrolldir\"".as_ptr(),
+        flag, c"end run".as_ptr(), c"--".as_ptr(), msg.as_ptr(), 0])
+}
+
+priv fn emit_report(message: str, verbose: bool, notify: bool) needs { Darwin, std.Unsafe, std.sys.Env, std.sys.Stdio } {
+    if verbose { std.sys.Stdio.eprintln("scrolldir: $message") }
+    provide { std.mem.Arena } {
+        try {
+            log_message(message)?
+            if notify { notify_user(message)? }
+        } catch { std.Malformed { .. } => std.sys.Stdio.eprintln("scrolldir: invalid log path or message") }
+    }
+}
+
+test "launch waits for child and propagates failure" {
+    provide { Darwin, std.Unsafe, std.sys.Host } {
+        let ok = c"/usr/bin/true"
+        let fail_cmd = c"/usr/bin/false"
+        assert launch(ok, [ok.as_ptr(), 0]) == 0
+        assert launch(fail_cmd, [fail_cmd.as_ptr(), 0]) != 0
+    }
+}

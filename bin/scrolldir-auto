@@ -18,8 +18,7 @@ stop() {
 case ${1:-status} in
   build|install)
     mkdir -p "$dir"
-    clang -Os -Wall -Wextra "$root/src/scrolldir.c" -framework IOKit \
-      -framework CoreFoundation -o "$watcher.new"
+    (cd "$root/src" && blood build --release --opt s -o "$watcher.new")
     if [[ $1 == install ]]; then
       mkdir -p "${plist:h}"
       stop

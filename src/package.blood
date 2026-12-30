@@ -1,0 +1,11 @@
+Package {
+    name: "scrolldir"
+    version: "0.1.0"
+    entry: "scrolldir.main"
+    ffi: Ffi {
+        symbols: ["CF*", "IO*", "kCF*", "sd_changed", "getpid", "time", "localtime", "strftime", "fopen", "fclose", "fputs", "posix_spawn", "waitpid", "_NSGetEnviron", "__error", "access", "exit", "perror"]
+        macos: Link {
+            frameworks: ["IOKit", "CoreFoundation"]
+        }
+    }
+}

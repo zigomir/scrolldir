@@ -1,0 +1,148 @@
+namespace scrolldir
+
+@derive(Copy)
+struct Options {
+    verbose: bool
+    notify: bool
+}
+
+priv fn name(natural: bool) -> str {
+    if natural { "natural" } else { "normal" }
+}
+
+priv fn current(opts: Options) -> Option<bool> needs { Platform } {
+    let value = Platform.read()
+    if value is .None {
+        Platform.report("Cannot refresh scroll preferences", true, opts.notify)
+    }
+    value
+}
+
+priv fn apply(opts: Options, before: bool, natural: bool) -> i32 needs { Platform } {
+    if before == natural {
+        Platform.report("already ${name(natural)}, no change", opts.verbose, opts.notify)
+        return 0
+    }
+    if !Platform.available() {
+        Platform.report("activateSettings unavailable", true, opts.notify)
+        return 2
+    }
+    if !Platform.save(natural) {
+        Platform.report("Cannot save scroll direction", true, opts.notify)
+        return 1
+    }
+    if !Platform.activate() {
+        Platform.report("Saved direction but activateSettings failed", true, opts.notify)
+        return 2
+    }
+    Platform.report("${name(before)} -> ${name(natural)}", opts.verbose, opts.notify)
+    0
+}
+
+priv fn external(builtin: i32, vendor: i32) -> bool {
+    builtin == 0 && vendor != 0x05ac && vendor != 0x004c
+}
+
+// React only to changes in mouse presence, never to the current preference.
+priv fn transition(previous: Option<bool>, connected: bool) -> Option<bool> {
+    if previous == .Some(connected) { return .None }
+    .Some(!connected)
+}
+
+priv fn watch(opts: Options, preview: bool) -> i32 needs { Observer, Platform, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(observation) = Observer.start() else {
+        std.sys.Stdio.eprintln("scrolldir: cannot observe mouse connections")
+        return 1
+    }
+    defer Observer.stop(move observation)
+    watch_loop(opts, preview)?
+}
+
+priv fn watch_loop(opts: Options, preview: bool) -> i32 needs { Platform, std.sys.Stdio } fails { std.sys.IoError } {
+    let previous: Option<bool> = .None
+    while true {
+        // Recount after each event so a second mouse preserves manual overrides.
+        let connected = match Platform.connected() {
+            .Some(value) => value,
+            .None => {
+                Platform.report("Cannot enumerate mice", true, opts.notify)
+                return 1
+            }
+        }
+        if transition(previous, connected) is .Some(natural) {
+            if preview {
+                std.sys.Stdio.write_out("${name(natural)}\n")?
+            } else {
+                let before = match current(opts) { .Some(v) => v, .None => return 1 }
+                if apply(opts, before, natural) != 0 { return 1 }
+            }
+            previous = .Some(connected)
+        }
+        Platform.wait_event()
+    }
+    1
+}
+
+priv fn usage() -> i32 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: scrolldir [natural|normal|toggle|status|doctor|watch|preview] [-v] [-n]")
+    2
+}
+
+priv fn run() -> i32 needs { Observer, Platform, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let opts = Options { verbose: false, notify: false }
+    let mode = "toggle"
+    let seen = false
+    for arg in std.os.args() {
+        if arg == "-v" || arg == "--verbose" { opts.verbose = true }
+        else if arg == "-n" || arg == "--notify" { opts.notify = true }
+        else if seen { return usage() }
+        else { mode = arg.clone(); seen = true }
+    }
+    if mode == "watch" || mode == "preview" { return watch(opts, mode == "preview")? }
+    if mode != "status" && mode != "doctor" && target(mode, false) is .None { return usage() }
+    let before = match current(opts) { .Some(v) => v, .None => return 1 }
+    if mode == "status" {
+        std.sys.Stdio.write_out("${name(before)}\n")?
+        return 0
+    }
+    if mode == "doctor" {
+        let ok = Platform.available()
+        let tool = if ok { "ok" } else { "missing" }
+        std.sys.Stdio.write_out("scroll direction: ${name(before)}\nactivateSettings: $tool\n")?
+        return if ok { 0 } else { 1 }
+    }
+    match target(mode, before) {
+        .Some(natural) => apply(opts, before, natural),
+        .None => usage()
+    }
+}
+
+priv fn target(mode: str, before: bool) -> Option<bool> {
+    if mode == "natural" { return .Some(true) }
+    if mode == "normal" || mode == "reverse" { return .Some(false) }
+    if mode == "toggle" { return .Some(!before) }
+    .None
+}
+
+test "exclude built-in and Apple mice" {
+    assert !external(1, 0)
+    assert !external(0, 0x05ac)
+    assert !external(0, 0x004c)
+    assert external(0, 0)
+    assert external(0, 0x046d)
+}
+
+service Observer {
+    fn start() -> Option<Subscription>;
+    fn stop(move subscription: Subscription);
+}
+
+service Platform {
+    fn read() -> Option<bool>;
+    fn save(natural: bool) -> bool;
+    fn available() -> bool;
+    fn activate() -> bool;
+    fn connected() -> Option<bool>;
+    fn wait_event();
+    fn report(message: str, verbose: bool, notify: bool);
+}

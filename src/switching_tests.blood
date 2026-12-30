@@ -1,0 +1,89 @@
+namespace scrolldir
+
+test "startup and first or last mouse determine direction" {
+    assert transition(.None, false) == .Some(true)
+    assert transition(.None, true) == .Some(false)
+    assert transition(.Some(false), true) == .Some(false)
+    assert transition(.Some(true), false) == .Some(true)
+}
+
+test "manual overrides survive unrelated events and additional mice" {
+    assert target("toggle", false) == .Some(true)
+    assert transition(.Some(true), true) == .None
+    assert target("toggle", true) == .Some(false)
+    assert transition(.Some(false), false) == .None
+    assert target("reverse", true) == target("normal", true)
+    assert target("natural", true) == .Some(true)
+    assert target("unknown", true) == .None
+}
+
+@derive(Copy)
+enum Scenario { NoChange, Missing, SaveFailed, ActivationFailed, ReadFailed, Success, Watch }
+
+layer Simulated(scenario: Scenario): Platform {
+    fn read() -> Option<bool> {
+        assert !(scenario is .Watch)
+        if scenario is .ReadFailed { .None } else { .Some(true) }
+    }
+    fn available() -> bool {
+        assert !(scenario is .NoChange)
+        !(scenario is .Missing)
+    }
+    fn save(natural: bool) -> bool {
+        assert !natural
+        assert !(scenario is .Missing)
+        !(scenario is .SaveFailed)
+    }
+    fn activate() -> bool {
+        assert scenario is .ActivationFailed || scenario is .Success
+        scenario is .Success
+    }
+    fn report(message: str, verbose: bool, notify: bool) {
+        assert !notify
+        match scenario {
+            .NoChange => assert message == "already natural, no change",
+            .Missing => assert message == "activateSettings unavailable",
+            .SaveFailed => assert message == "Cannot save scroll direction",
+            .ActivationFailed => assert message == "Saved direction but activateSettings failed",
+            .ReadFailed => assert message == "Cannot refresh scroll preferences",
+            .Watch => {
+                assert message == "Cannot enumerate mice"
+            },
+            .Success => assert message == "natural -> normal"
+        }
+    }
+    fn connected() -> Option<bool> { .None }
+    fn wait_event() { assert false }
+}
+
+priv fn simulate(scenario: Scenario) -> i32 {
+    provide { Simulated(scenario) } {
+        let opts = Options { verbose: false, notify: false }
+        let before = match current(opts) { .Some(v) => v, .None => return 1 }
+        apply(opts, before, scenario is .NoChange)
+    }
+}
+
+test "unchanged direction skips activation tool check" {
+    assert simulate(.NoChange) == 0
+}
+
+test "missing tool prevents preference write" {
+    assert simulate(.Missing) == 2
+}
+
+test "read and save failures stop before activation" {
+    assert simulate(.ReadFailed) == 1
+    assert simulate(.SaveFailed) == 1
+}
+
+test "activation failure after save is distinct from success" {
+    assert simulate(.ActivationFailed) == 2
+    assert simulate(.Success) == 0
+}
+
+test "watch stops before reading preferences on enumeration failure" {
+    provide { Simulated(.Watch), std.sys.Host } {
+        assert watch_loop(Options { verbose: false, notify: false }, false)? == 1
+    }
+}
