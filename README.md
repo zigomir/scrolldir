@@ -23,9 +23,12 @@ cd scrolldir
 bin/scrolldir-auto install
 ```
 
-The installer builds `scrolldir-mouse-watcher` and starts it immediately and
-at each login. It checks the current connection at startup, then sleeps
-between IOKit notifications. It never polls or monitors pointer activity.
+The installer builds one native C executable for both automatic switching
+and manual overrides. A per-user LaunchAgent starts it immediately and at
+login. Look for `scrolldir-mouse-watcher` in Activity Monitor.
+
+The watcher checks the current connection at startup, then sleeps between
+IOKit notifications. It never polls or monitors pointer activity.
 
 To test it, turn the MX off and run `bin/scrolldir status`. You should see
 `natural`. Turn it back on, wait for it to reconnect, and run the command
@@ -44,29 +47,32 @@ bin/scrolldir-auto install    # refresh installed copies after updating the repo
 bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
 ```
 
-The installer copies the helper and script to
-`~/Library/Application Support/scrolldir`.
+The installer keeps a copy in `~/Library/Application Support/scrolldir`
+with a `scrolldir` symlink for manual use. Uninstalling removes the login
+agent and installed copy. The local build in `bin/scrolldir` remains usable.
 
 ### Preview without installing
 
-To preview without installing or changing preferences, run the following
-and switch the mouse off and on. Press Ctrl-C to stop.
+From the repository directory, build the executable and watch the modes
+it would select. Turn the mouse off and on, then press Ctrl-C to stop.
+Preview leaves your settings alone.
 
-```
-clang -Os src/scrolldir-mouse-watcher.c -framework IOKit -framework CoreFoundation -o ./scrolldir-mouse-watcher
-./scrolldir-mouse-watcher
+```sh
+bin/scrolldir-auto build
+bin/scrolldir preview
 ```
 
 ## Optional keyboard shortcuts
 
 Use hotkeys alongside automatic switching or on their own. For hotkeys
-alone, clone the repository and skip `bin/scrolldir-auto install`.
-Keep the repository in place because Shortcuts uses the script's absolute path.
+alone, clone the repository and run `bin/scrolldir-auto build` instead of
+installing the agent. Existing shortcuts that point to `bin/scrolldir`
+continue to work after building. Keep the repository in place.
 
 **1.** From the repository directory, print the command to paste into Shortcuts.
 
 ```sh
-echo "$PWD/bin/scrolldir normal --notify"
+printf '"%s/bin/scrolldir" normal --notify\n' "$PWD"
 ```
 
 **2.** In Shortcuts → Settings → Advanced, enable **Allow Running Scripts**.
@@ -81,7 +87,7 @@ Keyboard Shortcut**, and press the combo. Those hotkeys are global.
 
 ## Optional command-line usage
 
-To run `scrolldir` from anywhere, ensure `~/.local/bin` is on your `PATH`
+After building or installing, to run `scrolldir` from anywhere, ensure `~/.local/bin` is on your `PATH`
 and run these commands from the repository directory.
 
 ```sh
@@ -94,13 +100,13 @@ scrolldir natural     # trackpad mode
 scrolldir normal      # mouse mode
 scrolldir toggle      # default if no argument
 scrolldir status      # prints natural|normal
-scrolldir doctor      # health check, nonzero if something is broken
+scrolldir doctor      # show mode and check for activateSettings
 ```
 
 Flags: `-n`/`--notify` posts a banner, `-v`/`--verbose` mirrors the log line to
 stderr. They don't cluster — `-v -n`, not `-vn`.
 
-Setting the mode you're already in is a no-op. Every run appends to
+Setting the mode you're already in is a no-op. Mode changes and no-ops are logged to
 `~/Library/Logs/scrolldir.log`, which is how you tell "hotkey never fired" from
 "fired and failed".
 
@@ -111,29 +117,20 @@ Notifications.
 
 ## How it works
 
-- `com.apple.swipescrolldirection` in `NSGlobalDomain` is the setting, `1` =
-  natural. `defaults read -g com.apple.swipescrolldirection` is ground truth.
-- `defaults write` alone only changes the stored value — input behavior lags
-  until logout. `activateSettings -u` from the private
-  SystemAdministration.framework applies it live.
-- Deliberately **not** UI-scripting System Settings. It's been SwiftUI since
-  Ventura and the accessibility selectors break every point release. No
-  Accessibility permission needed.
+The same executable handles `watch`, `preview`, and the manual commands.
+It reads and writes the current user's global
+`com.apple.swipescrolldirection` preference through Core Foundation.
+The watcher refreshes the preference on connection changes so it sees
+manual overrides. It runs Apple's `activateSettings -u` only when the
+direction changes, applying the preference without logging out.
 
-## Known fragility
+`activateSettings` is part of Apple's private SystemAdministration framework
+and could change in a future macOS release. Run `bin/scrolldir doctor` to
+check that the tool is executable.
 
-`activateSettings` is a private Apple binary and could vanish in a future macOS.
-The fallback is `setSwipeScrollDirection`, exported from PreferencePanesSupport
-(also private, reachable from python3 `ctypes`). Both are unsupported APIs — if
-one breaks, verify on the current OS before trusting a workaround found online.
-
-## Conventions
-
-zsh, not bash. macOS-only, no portability shims. No third-party dependencies.
-
-Prefer explicit `natural`/`normal` over `toggle` in anything automated — a blind
-toggle desyncs the moment the setting is changed by hand. The hotkeys are the
-exception: you see the result and can press again.
+The installer uses zsh. Automatic switching needs no shell, Accessibility
+permission, or third-party dependencies. Manual notifications use
+`osascript` only when requested.
 
 ## License
 
