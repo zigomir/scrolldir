@@ -97,11 +97,11 @@ static int apply(bool natural, bool before) {
     return 0;
 }
 
-// Match the Bluetooth MX Master 3S without opening any input devices.
-static CFMutableDictionaryRef mx(void) {
+// HID Generic Desktop / Mouse. Filter in IOKit before waking the watcher.
+static CFMutableDictionaryRef mouse_match(void) {
     CFMutableDictionaryRef match = IOServiceMatching("IOHIDDevice");
-    int ids[] = {0x046d, 0xb034};
-    CFStringRef keys[] = {CFSTR("VendorID"), CFSTR("ProductID")};
+    int ids[] = {1, 2};
+    CFStringRef keys[] = {CFSTR("PrimaryUsagePage"), CFSTR("PrimaryUsage")};
     CFMutableDictionaryRef props = CFDictionaryCreateMutable(NULL, 0,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     for (int i = 0; i < 2; i++) {
@@ -114,11 +114,41 @@ static CFMutableDictionaryRef mx(void) {
     return match;
 }
 
+static int property(io_service_t device, CFStringRef key) {
+    CFTypeRef value = IORegistryEntryCreateCFProperty(device, key, NULL, 0);
+    if (!value) return 0;
+    int result = 0;
+    if (CFGetTypeID(value) == CFNumberGetTypeID())
+        CFNumberGetValue(value, kCFNumberIntType, &result);
+    else if (CFEqual(value, kCFBooleanTrue))
+        result = 1;
+    CFRelease(value);
+    return result;
+}
+
+static bool external_mouse(io_service_t device) {
+    // The internal trackpad can report mouse usage with no vendor ID.
+    if (property(device, CFSTR("Built-In"))) return false;
+    int vendor = property(device, CFSTR("VendorID"));
+    return vendor != 0x05ac && vendor != 0x004c; // Apple USB and Bluetooth IDs
+}
+
 static void sync_mode(void) {
     static int previous = -1;
-    io_service_t mouse = IOServiceGetMatchingService(kIOMainPortDefault, mx());
-    int connected = mouse != IO_OBJECT_NULL;
-    if (mouse) IOObjectRelease(mouse);
+    io_iterator_t mice;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, mouse_match(), &mice)
+        != KERN_SUCCESS) {
+        report("Cannot enumerate mice", true);
+        exit(1);
+    }
+    // Recheck the set so removing one of several mice keeps the override.
+    bool connected = false;
+    io_service_t mouse;
+    while (!connected && (mouse = IOIteratorNext(mice))) {
+        connected = external_mouse(mouse);
+        IOObjectRelease(mouse);
+    }
+    IOObjectRelease(mice);
     if (connected == previous) return;
     if (preview) {
         puts(name(!connected));
@@ -149,7 +179,7 @@ static int watch(void) {
     io_iterator_t observers[2];
     for (int i = 0; i < 2; i++) {
         kern_return_t result = IOServiceAddMatchingNotification(port, events[i],
-            mx(), changed, NULL, &observers[i]);
+            mouse_match(), changed, NULL, &observers[i]);
         if (result != KERN_SUCCESS) {
             fprintf(stderr, "Cannot observe %s (%x)\n", events[i], result);
             return 1;

@@ -1,17 +1,18 @@
 # scrolldir
 
-Automatically switch macOS scroll direction when your Bluetooth MX Master 3S
-connects or disconnects.
+Automatically switch macOS scroll direction for non-Apple USB and Bluetooth
+mice. No configuration required.
 
-| MX Master 3S | Scroll direction |
+| External non-Apple mice | Scroll direction |
 | --- | --- |
-| Connected | `normal` for the mouse wheel |
-| Disconnected | `natural` for the trackpad or Magic Mouse |
+| One or more connected | `normal` for the mouse wheel |
+| None connected | `natural` for the trackpad or Magic Mouse |
 
-macOS uses one setting for all pointing devices. If the MX stays connected
+macOS uses one setting for all pointing devices. If a mouse stays connected
 while you use the trackpad, you can override the direction with
 [optional keyboard shortcuts](#optional-keyboard-shortcuts). The override
-lasts until the MX connects or disconnects, or the helper restarts.
+lasts until the first non-Apple mouse connects, the last one disconnects,
+or the watcher restarts.
 
 ## Set up automatic switching
 
@@ -30,16 +31,24 @@ login. Look for `scrolldir-mouse-watcher` in Activity Monitor.
 The watcher checks the current connection at startup, then sleeps between
 IOKit notifications. It never polls or monitors pointer activity.
 
-To test it, turn the MX off and run `bin/scrolldir status`. You should see
-`natural`. Turn it back on, wait for it to reconnect, and run the command
-again. You should see `normal`.
+To test it, disconnect all non-Apple mice and run `bin/scrolldir status`.
+You should see `natural`. Connect a mouse and run the command again.
+You should see `normal`.
 
-The watcher matches the Bluetooth MX Master 3S (`046d:b034`). A Logi Bolt
-receiver may expose different IDs or stay connected when the mouse is off.
+### Which devices count?
+
+The watcher looks for HID devices with a primary usage of Mouse on the
+Generic Desktop page. It skips built-in devices and Apple's USB and Bluetooth
+vendor IDs. A Magic Mouse or Magic Trackpad won't trigger a change.
+
+A USB receiver may stay visible after you switch off its mouse. Unplug the
+receiver to test disconnection. Virtual devices, keyboards, and third-party
+trackpads that expose a mouse interface can also count as mice.
 
 ### Idle resource usage
 
-After 35 minutes and 47 seconds on one Apple silicon Mac, the watcher had
+In a test of the original MX Master 3S watcher on one Apple silicon Mac,
+after 35 minutes and 47 seconds the process had
 used 0.02 seconds of CPU time (about 0.001% of one core on average).
 
 | Metric | Observed over 11 seconds |
