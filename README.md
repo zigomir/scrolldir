@@ -1,26 +1,72 @@
 # scrolldir
 
-Flip macOS scroll direction from a hotkey or when a Bluetooth MX Master 3S connects or disconnects.
+Automatically switch macOS scroll direction when your Bluetooth MX Master 3S
+connects or disconnects.
 
-macOS has **one** global scroll-direction setting for every pointing device, so
-a mouse and a trackpad can't disagree. Natural feels right on the trackpad and
-backwards on a mouse. This flips the setting in place, fast enough to use as a
-hotkey when you pick up the mouse.
+| MX Master 3S | Scroll direction |
+| --- | --- |
+| Connected | `normal` for the mouse wheel |
+| Disconnected | `natural` for the trackpad or Magic Mouse |
 
-Replaces Scroll Reverser, which installs an event tap and shows nonzero Energy
-Impact in Activity Monitor. In hotkey mode nothing runs persistently — the script does its
-work and exits.
+macOS uses one setting for all pointing devices. If the MX stays connected
+while you use the trackpad, you can override the direction with
+[optional keyboard shortcuts](#optional-keyboard-shortcuts). The override
+lasts until the MX connects or disconnects, or the helper restarts.
 
-Built and verified on macOS Tahoe 26.5.2. It should work on any macOS where
-Shortcuts can bind a keyboard shortcut, but that's untested.
+## Set up automatic switching
 
-## Setup
+With the Xcode Command Line Tools installed, run the following in Terminal.
 
-**1.** Clone it anywhere, then print the line you'll paste into Shortcuts:
+```sh
+git clone https://github.com/zigomir/scrolldir.git
+cd scrolldir
+bin/scrolldir-auto install
+```
+
+The installer builds `scrolldir-mouse-watcher` and starts it immediately and
+at each login. It checks the current connection at startup, then sleeps
+between IOKit notifications. It never polls or monitors pointer activity.
+
+To test it, turn the MX off and run `bin/scrolldir status`. You should see
+`natural`. Turn it back on, wait for it to reconnect, and run the command
+again. You should see `normal`.
+
+The watcher matches the Bluetooth MX Master 3S (`046d:b034`). A Logi Bolt
+receiver may expose different IDs or stay connected when the mouse is off.
+
+### Manage the login agent
+
+From the repository directory, run any of these commands.
+
+```sh
+bin/scrolldir-auto status     # show launchd job details
+bin/scrolldir-auto install    # refresh installed copies after updating the repo
+bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
+```
+
+The installer copies the helper and script to
+`~/Library/Application Support/scrolldir`.
+
+### Preview without installing
+
+To preview without installing or changing preferences, run the following
+and switch the mouse off and on. Press Ctrl-C to stop.
 
 ```
-git clone https://github.com/zigomir/scrolldir.git
-cd scrolldir && echo "$PWD/bin/scrolldir normal --notify"
+clang -Os src/scrolldir-mouse-watcher.c -framework IOKit -framework CoreFoundation -o ./scrolldir-mouse-watcher
+./scrolldir-mouse-watcher
+```
+
+## Optional keyboard shortcuts
+
+Use hotkeys alongside automatic switching or on their own. For hotkeys
+alone, clone the repository and skip `bin/scrolldir-auto install`.
+Keep the repository in place because Shortcuts uses the script's absolute path.
+
+**1.** From the repository directory, print the command to paste into Shortcuts.
+
+```sh
+echo "$PWD/bin/scrolldir normal --notify"
 ```
 
 **2.** In Shortcuts → Settings → Advanced, enable **Allow Running Scripts**.
@@ -30,19 +76,18 @@ Without it the script action is blocked and fails silently.
 step 1 as the body and name it `scrolldir normal`. Duplicate it as
 `scrolldir natural`, changing the word `normal` to `natural`.
 
-The path has to be absolute: Shortcuts runs with a bare environment, so nothing
-convenient is on `PATH`.
-
 **4.** Select each shortcut → **Details** pane (ⓘ, right sidebar) → **Add
 Keyboard Shortcut**, and press the combo. Those hotkeys are global.
 
-That's it. Optionally, to use it from a terminal too — from the repo root:
+## Optional command-line usage
 
-```
+To run `scrolldir` from anywhere, ensure `~/.local/bin` is on your `PATH`
+and run these commands from the repository directory.
+
+```sh
+mkdir -p ~/.local/bin
 ln -sfn "$PWD/bin/scrolldir" ~/.local/bin/scrolldir
 ```
-
-## Usage
 
 ```
 scrolldir natural     # trackpad mode
@@ -63,37 +108,6 @@ Setting the mode you're already in is a no-op. Every run appends to
 confirming the hotkey landed. Banners come from `osascript`, so macOS attributes
 them to Script Editor — if none appear, allow Script Editor in System Settings →
 Notifications.
-
-## Automatic switching (optional)
-
-From the repo root, with the Xcode Command Line Tools installed:
-
-```
-bin/scrolldir-auto install    # start now and at login
-bin/scrolldir-auto status     # launchd job details
-bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
-```
-
-The helper checks at startup and on IOKit arrival and removal notifications
-for the Bluetooth MX Master 3S (046d:b034). Connected selects `normal`.
-Disconnected selects `natural` for the trackpad and Magic Mouse. The setting
-is global. If you leave the MX connected and reach for the trackpad, use
-the hotkey. A manual override lasts until the next connection change or
-helper restart. A Bolt receiver may expose different IDs or stay present.
-
-The per-user LaunchAgent runs `scrolldir-mouse-watcher`, which sleeps between events.
-It never opens input devices, monitors pointer activity or polls. It runs
-the existing script once at startup and once per presence change. Reinstall
-after updating the repo to refresh the copies in
-`~/Library/Application Support/scrolldir`.
-
-To preview without installing or changing preferences, run the following
-and switch the mouse off and on. Press Ctrl-C to stop.
-
-```
-clang -Os src/scrolldir-mouse-watcher.c -framework IOKit -framework CoreFoundation -o ./scrolldir-mouse-watcher
-./scrolldir-mouse-watcher
-```
 
 ## How it works
 
