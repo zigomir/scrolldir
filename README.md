@@ -1,22 +1,16 @@
 # scrolldir
 
-Automatically switch macOS scroll direction for non-Apple USB and Bluetooth
-mice. No configuration required.
+Automatically switch macOS scroll direction for non-Apple USB and Bluetooth mice.
 
-| External non-Apple mice | Scroll direction |
-| --- | --- |
-| One or more connected | `normal` for the mouse wheel |
-| None connected | `natural` for the trackpad or Magic Mouse |
+- **First mouse connects** → normal scrolling for the wheel.
+- **Last mouse disconnects** → natural scrolling for the trackpad or Magic Mouse.
 
-macOS uses one setting for all pointing devices. If a mouse stays connected
-while you use the trackpad, you can override the direction with
-[optional keyboard shortcuts](#optional-keyboard-shortcuts). The override
-lasts until the first non-Apple mouse connects, the last one disconnects,
-or the watcher restarts.
+The native watcher sleeps between IOKit connection events. No polling, input
+monitoring, Accessibility permission, or third-party dependencies.
 
-## Set up automatic switching
+## Install
 
-With the Xcode Command Line Tools installed, run the following in Terminal.
+With Xcode Command Line Tools installed, run these commands in Terminal.
 
 ```sh
 git clone https://github.com/zigomir/scrolldir.git
@@ -24,143 +18,63 @@ cd scrolldir
 bin/scrolldir-auto install
 ```
 
-The installer builds one native C executable for both automatic switching
-and manual overrides. A per-user LaunchAgent starts it immediately and at
-login. Look for `scrolldir-mouse-watcher` in Activity Monitor.
-
-The watcher checks the current connection at startup, then sleeps between
-IOKit notifications. It never polls or monitors pointer activity.
-
-To test it, disconnect all non-Apple mice and run `bin/scrolldir status`.
-You should see `natural`. Connect a mouse and run the command again.
-You should see `normal`.
-
-### Which devices count?
-
-The watcher looks for HID devices with a primary usage of Mouse on the
-Generic Desktop page. It skips built-in devices and Apple's USB and Bluetooth
-vendor IDs. A Magic Mouse or Magic Trackpad won't trigger a change.
-
-A USB receiver may stay visible after you switch off its mouse. Unplug the
-receiver to test disconnection. Virtual devices, keyboards, and third-party
-trackpads that expose a mouse interface can also count as mice.
-
-### Idle resource usage
-
-In a test of the original MX Master 3S watcher on one Apple silicon Mac,
-after 35 minutes and 47 seconds the process had
-used 0.02 seconds of CPU time (about 0.001% of one core on average).
-
-| Metric | Observed over 11 seconds |
-| --- | ---: |
-| CPU usage | 0.0% |
-| Memory footprint (`top` MEM) | 2.0 MiB |
-| Resident memory (`ps` RSS) | 3.4 MiB |
-
-The watcher was asleep at both checks. The memory figures measure the
-same process in different ways and shouldn't be added together. This
-idle sample excludes the short bursts of work when the mouse connects
-or disconnects.
-
-### Manage the login agent
-
-From the repository directory, run any of these commands.
+The watcher starts immediately and at login. Run `bin/scrolldir status`
+with the mouse connected and again after disconnecting it to verify the switch.
 
 ```sh
-bin/scrolldir-auto status     # show launchd job details
-bin/scrolldir-auto install    # refresh the binary and restart the agent after updating the repo
-bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
+bin/scrolldir-auto status     # check the login agent
+bin/scrolldir-auto install    # rebuild and restart after updates
+bin/scrolldir-auto uninstall  # remove the agent, binary, and CLI symlink
 ```
 
-Both `build` and `install` create one executable at
-`~/Library/Application Support/scrolldir/scrolldir-mouse-watcher`.
-The repository's `bin/scrolldir` is a symlink to that executable, so existing
-shortcuts keep working. Upgrading removes the old link in Application Support.
+To try it without starting the agent, run `bin/scrolldir-auto build` followed
+by `bin/scrolldir preview`. Press Ctrl-C to stop. Preview leaves settings alone.
 
-`build` leaves the login agent alone. Use `install` to start or restart it.
-`uninstall` removes the agent, executable, and repository symlink. Run
-`build` again to restore manual commands without starting the watcher.
+## When does it switch?
 
-### Preview without starting the login agent
+macOS applies one direction to all devices. Switching to the trackpad while
+a mouse stays connected won't trigger a change. Use a manual override below.
 
-From the repository directory, build the executable and watch the modes
-it would select. Turn the mouse off and on, then press Ctrl-C to stop.
-Preview leaves your settings alone.
+The watcher counts external devices that identify as HID mice, excluding
+Apple vendor IDs. Some USB receivers stay connected when the mouse is off.
+Try unplugging the receiver. Virtual devices, keyboards, and third-party
+trackpads can also expose a mouse interface.
+
+## Manual overrides
 
 ```sh
-bin/scrolldir-auto build
-bin/scrolldir preview
+bin/scrolldir natural
+bin/scrolldir normal
+bin/scrolldir toggle
 ```
 
-## Optional keyboard shortcuts
+Overrides last until the first mouse connects, the last disconnects, or the
+watcher restarts. Add `--notify` for a banner or `--verbose` for terminal output.
 
-Use hotkeys alongside automatic switching or on their own. For hotkeys
-alone, clone the repository and run `bin/scrolldir-auto build` instead of
-installing the agent. Existing shortcuts that point to `bin/scrolldir`
-continue to work after building. Keep the repository in place.
+### Optional keyboard shortcuts
 
-**1.** From the repository directory, print the command to paste into Shortcuts.
+For shortcuts alone, run `bin/scrolldir-auto build` instead of installing.
 
-```sh
-printf '"%s/bin/scrolldir" normal --notify\n' "$PWD"
-```
+1. In Shortcuts → Settings → Advanced, enable **Allow Running Scripts**.
+2. From the repository, run `printf '"%s/bin/scrolldir" toggle --notify\n' "$PWD"`.
+3. Paste the output into a **Run Shell Script** action using zsh.
+4. In **Details**, choose **Add Keyboard Shortcut**.
 
-**2.** In Shortcuts → Settings → Advanced, enable **Allow Running Scripts**.
-Without it the script action is blocked and fails silently.
+For separate hotkeys, replace `toggle` with `natural` or `normal`. Keep the
+repository in place so Shortcuts can find the `bin/scrolldir` symlink.
 
-**3.** New shortcut → **Run Shell Script**, shell `zsh`. Paste the line from
-step 1 as the body and name it `scrolldir normal`. Duplicate it as
-`scrolldir natural`, changing the word `normal` to `natural`.
+## Resource usage
 
-**4.** Select each shortcut → **Details** pane (ⓘ, right sidebar) → **Add
-Keyboard Shortcut**, and press the combo. Those hotkeys are global.
+In an 11-second idle sample on one Apple silicon Mac, `scrolldir-mouse-watcher`
+used **0.0% CPU** and **2.0 MiB of memory** (`top` footprint). Resident memory
+was 5.1 MiB (`ps` RSS).
 
-## Optional command-line usage
+## Troubleshooting
 
-To run `scrolldir` from anywhere, add the repository's `bin` directory to
-your `PATH`. From the repository directory, run this for the current shell.
-
-```sh
-export PATH="$PWD/bin:$PATH"
-```
-
-```
-scrolldir natural     # trackpad mode
-scrolldir normal      # mouse mode
-scrolldir toggle      # default if no argument
-scrolldir status      # prints natural|normal
-scrolldir doctor      # show mode and check for activateSettings
-```
-
-Flags: `-n`/`--notify` posts a banner, `-v`/`--verbose` mirrors the log line to
-stderr. They don't cluster — `-v -n`, not `-vn`.
-
-Setting the mode you're already in is a no-op. Mode changes and no-ops are logged to
-`~/Library/Logs/scrolldir.log`, which is how you tell "hotkey never fired" from
-"fired and failed".
-
-`--notify` fires on every outcome, including no-ops, because the point is
-confirming the hotkey landed. Banners come from `osascript`, so macOS attributes
-them to Script Editor — if none appear, allow Script Editor in System Settings →
-Notifications.
-
-## How it works
-
-The same executable handles `watch`, `preview`, and the manual commands.
-It reads and writes the current user's global
-`com.apple.swipescrolldirection` preference through Core Foundation.
-The watcher refreshes the preference on connection changes so it sees
-manual overrides. It runs Apple's `activateSettings -u` only when the
-direction changes, applying the preference without logging out.
-
-`activateSettings` is part of Apple's private SystemAdministration framework
-and could change in a future macOS release. Run `bin/scrolldir doctor` to
-check that the tool is executable.
-
-The installer uses zsh. Automatic switching needs no shell, Accessibility
-permission, or third-party dependencies. Manual notifications use
-`osascript` only when requested.
+Check `~/Library/Logs/scrolldir.log` for mode changes. Run
+`bin/scrolldir doctor` to check Apple's private `activateSettings` tool,
+which applies changes without logging out and may change in future macOS releases.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
