@@ -59,15 +59,20 @@ From the repository directory, run any of these commands.
 
 ```sh
 bin/scrolldir-auto status     # show launchd job details
-bin/scrolldir-auto install    # refresh installed copies after updating the repo
+bin/scrolldir-auto install    # refresh the binary and restart the agent after updating the repo
 bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
 ```
 
-The installer keeps a copy in `~/Library/Application Support/scrolldir`
-with a `scrolldir` symlink for manual use. Uninstalling removes the login
-agent and installed copy. The local build in `bin/scrolldir` remains usable.
+Both `build` and `install` create one executable at
+`~/Library/Application Support/scrolldir/scrolldir-mouse-watcher`.
+The repository's `bin/scrolldir` is a symlink to that executable, so existing
+shortcuts keep working. Upgrading removes the old link in Application Support.
 
-### Preview without installing
+`build` leaves the login agent alone. Use `install` to start or restart it.
+`uninstall` removes the agent, executable, and repository symlink. Run
+`build` again to restore manual commands without starting the watcher.
+
+### Preview without starting the login agent
 
 From the repository directory, build the executable and watch the modes
 it would select. Turn the mouse off and on, then press Ctrl-C to stop.
@@ -103,12 +108,11 @@ Keyboard Shortcut**, and press the combo. Those hotkeys are global.
 
 ## Optional command-line usage
 
-After building or installing, to run `scrolldir` from anywhere, ensure `~/.local/bin` is on your `PATH`
-and run these commands from the repository directory.
+To run `scrolldir` from anywhere, add the repository's `bin` directory to
+your `PATH`. From the repository directory, run this for the current shell.
 
 ```sh
-mkdir -p ~/.local/bin
-ln -sfn "$PWD/bin/scrolldir" ~/.local/bin/scrolldir
+export PATH="$PWD/bin:$PATH"
 ```
 
 ```

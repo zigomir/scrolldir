@@ -5,6 +5,8 @@ root=${0:A:h:h}
 label=local.scrolldir.watch
 domain=gui/$UID
 dir="$HOME/Library/Application Support/scrolldir"
+watcher="$dir/scrolldir-mouse-watcher"
+cli="$root/bin/scrolldir"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 
 stop() {
@@ -15,26 +17,34 @@ stop() {
 
 case ${1:-status} in
   build|install)
+    mkdir -p "$dir"
     clang -Os -Wall -Wextra "$root/src/scrolldir.c" -framework IOKit \
-      -framework CoreFoundation -o "$root/bin/scrolldir.new"
-    mv "$root/bin/scrolldir.new" "$root/bin/scrolldir"
+      -framework CoreFoundation -o "$watcher.new"
+    if [[ $1 == install ]]; then
+      mkdir -p "${plist:h}"
+      stop
+    fi
+    mv "$watcher.new" "$watcher"
+    ln -sfn "$watcher" "$cli"
+    # Remove the previous installer's extra CLI link.
+    if [[ -L "$dir/scrolldir" ]]; then
+      rm "$dir/scrolldir"
+    fi
     [[ $1 == build ]] && exit 0
-    mkdir -p "$dir" "${plist:h}"
-    install -m 755 "$root/bin/scrolldir" "$dir/scrolldir-mouse-watcher.new"
-    stop
-    mv "$dir/scrolldir-mouse-watcher.new" "$dir/scrolldir-mouse-watcher"
-    ln -sfn scrolldir-mouse-watcher "$dir/scrolldir"
     plutil -create xml1 "$plist"
     plutil -insert Label -string "$label" "$plist"
     plutil -insert ProgramArguments -array "$plist"
-    plutil -insert ProgramArguments.0 -string "$dir/scrolldir-mouse-watcher" "$plist"
+    plutil -insert ProgramArguments.0 -string "$watcher" "$plist"
     plutil -insert ProgramArguments.1 -string watch "$plist"
     plutil -insert KeepAlive -bool true "$plist"
     launchctl bootstrap "$domain" "$plist"
     ;;
   uninstall)
     stop
-    rm -f "$plist" "$dir/scrolldir-mouse-watcher" "$dir/scrolldir"
+    if [[ -L "$cli" && $(readlink "$cli") == "$watcher" ]]; then
+      rm "$cli"
+    fi
+    rm -f "$plist" "$watcher" "$dir/scrolldir"
     ;;
   status) launchctl print "$domain/$label" ;;
   *) print -u2 "usage: scrolldir-auto [build|install|uninstall|status]"; exit 2 ;;
