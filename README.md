@@ -1,6 +1,6 @@
 # scrolldir
 
-Flip macOS scroll direction from a hotkey.
+Flip macOS scroll direction from a hotkey or when a Bluetooth MX Master 3S connects or disconnects.
 
 macOS has **one** global scroll-direction setting for every pointing device, so
 a mouse and a trackpad can't disagree. Natural feels right on the trackpad and
@@ -8,7 +8,7 @@ backwards on a mouse. This flips the setting in place, fast enough to use as a
 hotkey when you pick up the mouse.
 
 Replaces Scroll Reverser, which installs an event tap and shows nonzero Energy
-Impact in Activity Monitor. Nothing here runs persistently — the script does its
+Impact in Activity Monitor. In hotkey mode nothing runs persistently — the script does its
 work and exits.
 
 Built and verified on macOS Tahoe 26.5.2. It should work on any macOS where
@@ -64,38 +64,36 @@ confirming the hotkey landed. Banners come from `osascript`, so macOS attributes
 them to Script Editor — if none appear, allow Script Editor in System Settings →
 Notifications.
 
-## Why it's a hotkey and not automatic
+## Automatic switching (optional)
 
-There's no "switch when the mouse connects" automation, and adding one is harder
-than it looks:
+From the repo root, with the Xcode Command Line Tools installed:
 
-- **Shortcuts' Bluetooth trigger can't see the mouse.** That trigger only
-  enumerates *Classic* Bluetooth devices, so a Bluetooth Low Energy peripheral
-  never appears in the picker — which covers most modern mice and keyboards,
-  including the MX Master 3S this was built for. Check your own device with:
+```
+bin/scrolldir-auto install    # start now and at login
+bin/scrolldir-auto status     # launchd job details
+bin/scrolldir-auto uninstall  # stop and remove, leaving the current direction
+```
 
-  ```
-  system_profiler SPBluetoothDataType   # Services: 0x400000 < BLE >  -> affected
-  ioreg -c IOBluetoothDevice            # absent -> not on the Classic stack
-  ioreg -c IOHIDDevice                  # present -> macOS does see it, just not there
-  ```
+The helper checks at startup and on IOKit arrival and removal notifications
+for the Bluetooth MX Master 3S (046d:b034). Connected selects `normal`.
+Disconnected selects `natural` for the trackpad and Magic Mouse. The setting
+is global. If you leave the MX connected and reach for the trackpad, use
+the hotkey. A manual override lasts until the next connection change or
+helper restart. A Bolt receiver may expose different IDs or stay present.
 
-  The 3S is BLE-only, so no pairing mode fixes it. A Logi Bolt receiver is worse
-  — USB HID, still invisible to a Bluetooth trigger.
-- **launchd can start a job on device *arrival* (`com.apple.iokit.matching`) but
-  has no matching event for removal.** Connect is free; disconnect always costs a
-  watcher process, which is the thing this repo exists to avoid.
+The per-user LaunchAgent runs `scrolldir-mouse-watcher`, which sleeps between events.
+It never opens input devices, monitors pointer activity or polls. It runs
+the existing script once at startup and once per presence change. Reinstall
+after updating the repo to refresh the copies in
+`~/Library/Application Support/scrolldir`.
 
-If automatic switching ever becomes worth it, the option to revive is a small
-Swift helper against `IOHIDManager`, blocked on a mach port and waking only on
-attach/detach — resident, but genuinely 0.0 Energy Impact, unlike a scroll-event
-tap. `swiftc` ships with the Xcode CLI tools. (`pyobjc` is *not* in system
-python3, so the Python route means raw `ctypes`.)
+To preview without installing or changing preferences, run the following
+and switch the mouse off and on. Press Ctrl-C to stop.
 
-Also rejected: **Logi Options+** can set mouse scroll direction independently and
-is the simplest fix, but it's a persistent agent. **A `StartInterval` LaunchAgent**
-polling `ioreg` works and is the only option for a wired or receiver-based mouse,
-but it reintroduces the cost this was meant to remove.
+```
+clang -Os src/scrolldir-mouse-watcher.c -framework IOKit -framework CoreFoundation -o ./scrolldir-mouse-watcher
+./scrolldir-mouse-watcher
+```
 
 ## How it works
 

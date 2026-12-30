@@ -1,0 +1,38 @@
+#!/bin/zsh
+set -euo pipefail
+
+root=${0:A:h:h}
+label=local.scrolldir.watch
+domain=gui/$UID
+dir="$HOME/Library/Application Support/scrolldir"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+
+stop() {
+  if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$label"
+  fi
+}
+
+case ${1:-status} in
+  install)
+    mkdir -p "$dir" "${plist:h}"
+    clang -Os -Wall -Wextra "$root/src/scrolldir-mouse-watcher.c" -framework IOKit \
+      -framework CoreFoundation -o "$dir/scrolldir-mouse-watcher.new"
+    stop
+    mv "$dir/scrolldir-mouse-watcher.new" "$dir/scrolldir-mouse-watcher"
+    install -m 755 "$root/bin/scrolldir" "$dir/scrolldir"
+    plutil -create xml1 "$plist"
+    plutil -insert Label -string "$label" "$plist"
+    plutil -insert ProgramArguments -array "$plist"
+    plutil -insert ProgramArguments.0 -string "$dir/scrolldir-mouse-watcher" "$plist"
+    plutil -insert ProgramArguments.1 -string "$dir/scrolldir" "$plist"
+    plutil -insert KeepAlive -bool true "$plist"
+    launchctl bootstrap "$domain" "$plist"
+    ;;
+  uninstall)
+    stop
+    rm -f "$plist" "$dir/scrolldir-mouse-watcher" "$dir/scrolldir"
+    ;;
+  status) launchctl print "$domain/$label" ;;
+  *) print -u2 "usage: scrolldir-auto [install|uninstall|status]"; exit 2 ;;
+esac
