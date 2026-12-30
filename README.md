@@ -37,6 +37,22 @@ again. You should see `normal`.
 The watcher matches the Bluetooth MX Master 3S (`046d:b034`). A Logi Bolt
 receiver may expose different IDs or stay connected when the mouse is off.
 
+### Idle resource usage
+
+After 35 minutes and 47 seconds on one Apple silicon Mac, the watcher had
+used 0.02 seconds of CPU time (about 0.001% of one core on average).
+
+| Metric | Observed over 11 seconds |
+| --- | ---: |
+| CPU usage | 0.0% |
+| Memory footprint (`top` MEM) | 2.0 MiB |
+| Resident memory (`ps` RSS) | 3.4 MiB |
+
+The watcher was asleep at both checks. The memory figures measure the
+same process in different ways and shouldn't be added together. This
+idle sample excludes the short bursts of work when the mouse connects
+or disconnects.
+
 ### Manage the login agent
 
 From the repository directory, run any of these commands.
